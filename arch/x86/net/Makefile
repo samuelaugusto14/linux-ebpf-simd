@@ -11,3 +11,5 @@ endif
 
 obj-$(CONFIG_BPF_SIMD) += bpf_simd.o
 CFLAGS_bpf_simd.o += $(CC_FLAGS_FPU) -mavx2
+obj-$(CONFIG_BPF_SIMD_HELPERS) += bpf_simd_helpers.o
+CFLAGS_bpf_simd_helpers.o += $(CC_FLAGS_FPU) -mavx2

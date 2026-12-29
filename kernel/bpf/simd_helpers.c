@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Scalar ABI. Keep all compiler-generated AVX2 in arch/x86/net/bpf_simd.c. */
+/* Scalar ABI. Keep all compiler-generated AVX2 in arch/x86/net/bpf_simd_helpers.c. */
 #include <linux/bpf_simd.h>
 #include <asm/fpu/api.h>
 
