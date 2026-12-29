@@ -6212,6 +6212,23 @@ union bpf_attr {
 	FN(user_ringbuf_drain, 209, ##ctx)		\
 	FN(cgrp_storage_get, 210, ##ctx)		\
 	FN(cgrp_storage_delete, 211, ##ctx)		\
+	/* Private research IDs for CONFIG_BPF_SIMD_HELPERS. */		\
+	FN(simd_copy, 212, ##ctx)		\
+	FN(simd_splat32, 213, ##ctx)		\
+	FN(simd_xor, 214, ##ctx)		\
+	FN(simd_lsh32, 215, ##ctx)		\
+	FN(simd_rsh32, 216, ##ctx)		\
+	FN(simd_or, 217, ##ctx)		\
+	FN(simd_mul32_imm, 218, ##ctx)		\
+	FN(simd_add32_imm, 219, ##ctx)		\
+	FN(simd_xor32_imm, 220, ##ctx)		\
+	FN(simd_and32_imm, 221, ##ctx)		\
+	FN(simd_insert32, 222, ##ctx)		\
+	FN(simd_add32, 223, ##ctx)		\
+	FN(simd_cmpeq32, 224, ##ctx)		\
+	FN(simd_gather32, 225, ##ctx)		\
+	FN(simd_scatter32, 226, ##ctx)		\
+	FN(simd_cms_update, 227, ##ctx)		\
 	/* This helper list is effectively frozen. If you are trying to	\
 	 * add a new helper, you should add a kfunc instead which has	\
 	 * less stability guarantees. See Documentation/bpf/kfuncs.rst	\

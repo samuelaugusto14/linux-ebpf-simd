@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* AVX2 backend. Call only from the interpreter's kernel FPU section. */
+/* AVX2 backend. Call only inside a kernel FPU section. */
 #include <linux/bpf_simd.h>
 #include <linux/string.h>
 #include <asm/barrier.h>
@@ -44,29 +44,12 @@ static u32 mask_bits(union lanes mask, bool wide)
  * Snapshot indices and mask before modifying V14 or V15. In particular, a
  * failed index check cannot leave a partially updated destination or map.
  */
-static bool masked_mem(struct bpf_simd_state *state, const u64 *regs,
-		       const struct bpf_insn *insn)
+static bool transfer_lanes(u8 *vec, u8 *base, union lanes indices, u32 active,
+			   bool wide, bool indexed, bool load, u32 count)
 {
-	u8 op = bpf_simd_op(insn);
-	bool wide = op == BPF_VLDM64 || op == BPF_VSTM64 ||
-		    op == BPF_VGATHER64 || op == BPF_VSCATTER64;
-	bool indexed = op == BPF_VGATHER32 || op == BPF_VGATHER64 ||
-		       op == BPF_VSCATTER32 || op == BPF_VSCATTER64;
-	bool load = op == BPF_VLDM32 || op == BPF_VLDM64 ||
-		    op == BPF_VGATHER32 || op == BPF_VGATHER64;
-	u32 active = mask_bits(read_vec(state->v[15]), wide);
-	u8 *vec = state->v[bpf_simd_a(insn)];
-	u32 count = (u32)insn->imm >> 16;
 	int i, width = wide ? 8 : 4;
-	union lanes indices;
 	u32 offsets[8] = {};
-	u8 *base;
 
-	if (!active)
-		return true;
-
-	base = (u8 *)(unsigned long)regs[insn->src_reg] + (s16)insn->imm;
-	indices = read_vec(state->v[14]);
 	for (i = 0; i < 32 / width; i++) {
 		u64 index = i;
 
@@ -92,6 +75,28 @@ static bool masked_mem(struct bpf_simd_state *state, const u64 *regs,
 			memcpy(base + offsets[i], lane, width);
 	}
 	return true;
+}
+
+static bool masked_mem(struct bpf_simd_state *state, const u64 *regs,
+		       const struct bpf_insn *insn)
+{
+	u8 op = bpf_simd_op(insn);
+	bool wide = op == BPF_VLDM64 || op == BPF_VSTM64 ||
+		    op == BPF_VGATHER64 || op == BPF_VSCATTER64;
+	bool indexed = op == BPF_VGATHER32 || op == BPF_VGATHER64 ||
+		       op == BPF_VSCATTER32 || op == BPF_VSCATTER64;
+	bool load = op == BPF_VLDM32 || op == BPF_VLDM64 ||
+		    op == BPF_VGATHER32 || op == BPF_VGATHER64;
+	u32 active = mask_bits(read_vec(state->v[15]), wide);
+	u8 *vec = state->v[bpf_simd_a(insn)];
+	u32 count = (u32)insn->imm >> 16;
+	u8 *base;
+
+	if (!active)
+		return true;
+	base = (u8 *)(unsigned long)regs[insn->src_reg] + (s16)insn->imm;
+	return transfer_lanes(vec, base, read_vec(state->v[14]), active,
+			      wide, indexed, load, count);
 }
 
 bool bpf_simd_exec(struct bpf_simd_state *state, u64 *regs, const struct bpf_insn *insn)
@@ -324,3 +329,112 @@ bool bpf_simd_exec(struct bpf_simd_state *state, u64 *regs, const struct bpf_ins
 	write_vec(state->v[a], x);
 	return true;
 }
+
+#ifdef CONFIG_BPF_SIMD_HELPERS
+/* demos/cms layout: five words, eight rows of counters, eight seeds.
+ * Each lane hashes the same key with a different seed. AVX2 has no
+ * scatter instruction. The row offsets make the final stores disjoint.
+ */
+static void cms_update(u8 *ctx)
+{
+	u8 *rows = ctx + 20;
+	union lanes h = read_vec(rows + BPF_SIMD_WINDOW32_BYTES);
+	u32 word;
+	int i;
+
+	for (i = 0; i < 5; i++) {
+		memcpy(&word, ctx + 4 * i, 4);
+		word = rol32(word * 0xcc9e2d51U, 15) * 0x1b873593U;
+		h.w ^= word;
+		h.w = ((h.w << 13) | (h.w >> 19)) * 5U + 0xe6546b64U;
+	}
+	h.w ^= 20U;
+	h.w = (h.w ^ (h.w >> 16)) * 0x85ebca6bU;
+	h.w = (h.w ^ (h.w >> 13)) * 0xc2b2ae35U;
+	h.w = (h.w ^ (h.w >> 16)) & 1023U;
+	for (i = 0; i < 8; i++) {
+		u8 *cell = rows + 4 * (1024 * i + h.word[i]);
+
+		memcpy(&word, cell, 4);
+		word++;
+		memcpy(cell, &word, 4);
+	}
+}
+
+/* The register arguments are typed by the per-ID helper prototypes.
+ * Copy vector inputs before writes even when callers alias operands.
+ */
+int bpf_simd_helper_exec(enum bpf_func_id id, u8 *dst, u64 arg, u64 third, const u8 *mask)
+{
+	const u8 *src = (const u8 *)arg;
+	union lanes x;
+	u32 k = arg;
+
+	if (id == BPF_FUNC_simd_cms_update) {
+		cms_update(dst);
+		return 0;
+	}
+	if (id == BPF_FUNC_simd_scatter32 || id == BPF_FUNC_simd_gather32) {
+		bool load = id == BPF_FUNC_simd_gather32;
+		u8 *base = load ? (u8 *)arg : dst;
+		u32 active = mask_bits(read_vec(mask), false);
+
+		x = read_vec(load ? dst : src);
+		if (!transfer_lanes((u8 *)&x, base, read_vec((const u8 *)third),
+				    active, false, true, load, BPF_SIMD_WINDOW32_BYTES / 4))
+			return -ERANGE;
+		if (load)
+			write_vec(dst, x);
+		return 0;
+	}
+
+	x = read_vec(dst);
+	switch (id) {
+	case BPF_FUNC_simd_copy:
+		x = read_vec(src);
+		break;
+	case BPF_FUNC_simd_splat32:
+		x.w = (u32x8) {} + k;
+		break;
+	case BPF_FUNC_simd_xor:
+		x.w ^= read_vec(src).w;
+		break;
+	case BPF_FUNC_simd_lsh32:
+		x.w <<= k & 31;
+		break;
+	case BPF_FUNC_simd_rsh32:
+		x.w >>= k & 31;
+		break;
+	case BPF_FUNC_simd_or:
+		x.w |= read_vec(src).w;
+		break;
+	case BPF_FUNC_simd_mul32_imm:
+		x.w *= k;
+		break;
+	case BPF_FUNC_simd_add32_imm:
+		x.w += k;
+		break;
+	case BPF_FUNC_simd_xor32_imm:
+		x.w ^= k;
+		break;
+	case BPF_FUNC_simd_and32_imm:
+		x.w &= k;
+		break;
+	case BPF_FUNC_simd_insert32:
+		if (third >= 8)
+			return -EINVAL;
+		x.word[third & 7] = k;
+		break;
+	case BPF_FUNC_simd_add32:
+		x.w += read_vec(src).w;
+		break;
+	case BPF_FUNC_simd_cmpeq32:
+		x.w = (u32x8)(read_vec(src).w == read_vec((const u8 *)third).w);
+		break;
+	default:
+		return -EINVAL;
+	}
+	write_vec(dst, x);
+	return 0;
+}
+#endif

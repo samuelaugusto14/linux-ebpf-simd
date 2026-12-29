@@ -11075,6 +11075,43 @@ static int release_reg(struct bpf_verifier_env *env, struct bpf_reg_state *reg,
 	return err;
 }
 
+#ifdef CONFIG_BPF_SIMD_HELPERS
+/* Fixed-size prototypes validate bounds and writes. Also require readable
+ * destinations for in-place operations and reject pointers as numeric data.
+ */
+static int check_simd_helper_args(struct bpf_verifier_env *env,
+				  const struct bpf_func_proto *fn)
+{
+	struct bpf_reg_state *regs = cur_regs(env);
+	int i;
+
+	if (!env->bpf_capable || env->prog->type != BPF_PROG_TYPE_XDP ||
+	    env->prog->uses_simd || bpf_prog_is_offloaded(env->prog->aux))
+		return -EACCES;
+
+	for (i = 0; i < MAX_BPF_FUNC_REG_ARGS && fn->arg_type[i]; i++) {
+		struct bpf_reg_state *reg = &regs[BPF_REG_1 + i];
+
+		if (fn->arg_type[i] == ARG_ANYTHING) {
+			if (reg->type != SCALAR_VALUE) {
+				verbose(env, "SIMD helper requires a scalar operand\n");
+				return -EACCES;
+			}
+			continue;
+		}
+		if (reg->type != PTR_TO_MAP_VALUE ||
+		    reg->map_ptr->map_type != BPF_MAP_TYPE_ARRAY ||
+		    !IS_ERR_OR_NULL(reg->map_ptr->record) || !tnum_is_const(reg->var_off)) {
+			verbose(env, "SIMD helper requires fixed plain array values\n");
+			return -EACCES;
+		}
+		if (check_map_access_type(env, reg, 0, fn->arg_size[i], BPF_READ))
+			return -EACCES;
+	}
+	return 0;
+}
+#endif
+
 static int check_helper_call(struct bpf_verifier_env *env, struct bpf_insn *insn,
 			     int *insn_idx_p)
 {
@@ -11171,6 +11208,14 @@ static int check_helper_call(struct bpf_verifier_env *env, struct bpf_insn *insn
 		if (err)
 			return err;
 	}
+
+#ifdef CONFIG_BPF_SIMD_HELPERS
+	if (func_id >= BPF_FUNC_simd_copy && func_id <= BPF_FUNC_simd_cms_update) {
+		err = check_simd_helper_args(env, fn);
+		if (err)
+			return err;
+	}
+#endif
 
 	err = record_func_map(env, &meta, func_id, insn_idx);
 	if (err)

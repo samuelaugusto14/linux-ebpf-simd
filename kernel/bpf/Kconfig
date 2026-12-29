@@ -64,6 +64,15 @@ config BPF_SIMD
 	  accessed by vector instructions. Intended for isolated research
 	  kernels. If unsure, say N.
 
+config BPF_SIMD_HELPERS
+	bool "Experimental AVX2 helpers for interpreted XDP"
+	depends on BPF_SIMD
+	help
+	  Provide vector primitives and a fused Count-Min Sketch update
+	  on plain array values for comparison with the SIMD interpreter.
+	  The private helper IDs are specific to this research kernel.
+	  Leave disabled outside isolated interpreter experiments.
+
 config BPF_JIT_ALWAYS_ON
 	bool "Permanently enable BPF JIT and remove BPF interpreter"
 	depends on BPF_SYSCALL && HAVE_EBPF_JIT && BPF_JIT

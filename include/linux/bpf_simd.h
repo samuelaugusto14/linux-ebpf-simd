@@ -33,4 +33,12 @@ struct bpf_simd_state {
 
 bool bpf_simd_exec(struct bpf_simd_state *state, u64 *regs, const struct bpf_insn *insn);
 
+#ifdef CONFIG_BPF_SIMD_HELPERS
+#define BPF_SIMD_WINDOW32_BYTES (8192 * sizeof(u32))
+#define BPF_SIMD_CMS_BYTES (20 + BPF_SIMD_WINDOW32_BYTES + 32)
+
+const struct bpf_func_proto *bpf_simd_helper_proto(enum bpf_func_id id);
+int bpf_simd_helper_exec(enum bpf_func_id id, u8 *dst, u64 arg, u64 third, const u8 *mask);
+#endif
+
 #endif

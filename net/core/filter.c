@@ -48,6 +48,7 @@
 #include <linux/seccomp.h>
 #include <linux/if_vlan.h>
 #include <linux/bpf.h>
+#include <linux/bpf_simd.h>
 #include <linux/btf.h>
 #include <net/sch_generic.h>
 #include <net/cls_cgroup.h>
@@ -8881,6 +8882,10 @@ tc_cls_act_func_proto(enum bpf_func_id func_id, const struct bpf_prog *prog)
 static const struct bpf_func_proto *
 xdp_func_proto(enum bpf_func_id func_id, const struct bpf_prog *prog)
 {
+#ifdef CONFIG_BPF_SIMD_HELPERS
+	if (func_id >= BPF_FUNC_simd_copy && func_id <= BPF_FUNC_simd_cms_update)
+		return bpf_simd_helper_proto(func_id);
+#endif
 	switch (func_id) {
 	case BPF_FUNC_perf_event_output:
 		return &bpf_xdp_event_output_proto;
