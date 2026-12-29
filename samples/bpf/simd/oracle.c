@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Run the unmodified v0.7 application on the host before booting Linux. */
+/* Run the unmodified v0.8 application on the host before booting Linux. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

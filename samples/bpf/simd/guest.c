@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <linux/bpf.h>
+#include <linux/bpf_simd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,7 @@ static int check_vld(void)
 		{BPF_LDX | BPF_MEM | BPF_B, 2, 1, 0, 0},
 		{BPF_ALU | BPF_AND | BPF_K, 2, 0, 0, 31},
 		{BPF_ALU64 | BPF_ADD | BPF_X, 1, 2, 0, 0},
-		{0xf0, 0, 1, 0xa1, 1}, /* VLD v0, [r1+1] */
+		{BPF_VLD, 0, 1, 1, 0}, /* VLD v0, [r1+1] */
 		{BPF_ALU64 | BPF_MOV | BPF_K, 0, 0, 0, 2},
 		{BPF_JMP | BPF_EXIT, 0, 0, 0, 0},
 	};
@@ -54,7 +55,7 @@ static int check_vld(void)
 
 	CHECK(fd >= 0);
 	close(fd);
-	code[5].imm++;
+	code[5].off++;
 	CHECK(bpf(BPF_PROG_LOAD, &a) < 0 && errno == EACCES);
 	close(map);
 	puts("VLD bounds PASS");

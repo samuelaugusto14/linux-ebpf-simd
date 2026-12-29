@@ -9,7 +9,6 @@ from subprocess import check_call, check_output
 import sys
 
 from ubpf.assembler import assemble
-from casos import recode
 
 root = Path(os.environ["R"])
 demos = root / "demos"
@@ -80,7 +79,7 @@ def build(name, src, inputs, initial, off=0, count=0, scalar_initial=None):
         from dpi import bound
         scalar, simd = bound(scalar, simd)
     sc = scalar_code(src, name, scalar)
-    vc = bytes(recode(assemble(simd), window=8192))
+    vc = assemble(simd)
     if name == "dpi":
         from dpi import may_goto
         sc, vc = may_goto(sc), may_goto(vc)

@@ -5,7 +5,7 @@ here=$(dirname "$(realpath "$0")")
 : "${TSC_KHZ:?set the calibrated frequency}"
 rounds=${ROUNDS:-6}
 if (( ! $# )); then set -- acl cms lb rss dpi planb; fi
-gcc -static -Wall -Wextra -Werror -O2 -DROUNDS="$rounds" "$here/guest.c" -o init
+gcc -idirafter "$here/../../../include/uapi" -static -Wall -Wextra -Werror -O2 -DROUNDS="$rounds" "$here/guest.c" -o init
 {
     echo 'dir /dev 755 0 0'
     echo 'nod /dev/console 600 0 0 c 5 1'

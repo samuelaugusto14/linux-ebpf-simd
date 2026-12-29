@@ -3,22 +3,21 @@ Interpreted SIMD application experiments
 
 This stand-alone host and guest harness exercises ACL, Count-Min Sketch,
 DPI, IPF-PlanB, LoadBalancer and RSS from the simd-extension branch of uBPF
-at 8f0f0a39f00b997f442e41d98acbf83a29d808aa. It is independent of the
+with ISA v0.8. It is independent of the
 samples/bpf Makefile. Keep generated binaries outside the source trees.
 
 The three-way comparison needs the disposable x86-64 test image described
 in kernel/aplicacoes/README.md in ebpf-simd-instructions-and-docs. Its
-test-only.patch adds a scalar FPU control to XDP test runs and permits
-variable-offset VLD after checking the entire 32-byte access. Apply the
+test-only.patch adds a scalar FPU control to XDP test runs.
+The verifier checks the entire 32-byte access for variable-offset VLD. Apply the
 patch only in a separate test checkout. The guest checks that an access
 ending exactly at the map boundary is accepted and the next byte rejected.
 
 Inputs and tools
 ----------------
 
-Set R to the pinned uBPF sources, U to the same tree with a CMake build
-in build/ (or another compatible build of that VM), D to the documentation
-tree, H to this directory and KBUILD_OUTPUT to the test image build.
+Set R to the v0.8 uBPF sources, U to the same tree with a CMake build
+in build/ (or another compatible build of that VM), H to this directory and KBUILD_OUTPUT to the test image build.
 Use absolute paths. The host needs GCC/G++, a static C library, libpcap
 headers, LLVM/Clang 19 with the BPF target, Python 3 with parcon and
 QEMU x86-64. The uBPF scripts obtain the pinned PlanB builder and HTTP
@@ -28,7 +27,7 @@ can override the default firmware paths.
 
 Run in an empty scratch directory with the variables exported::
 
-    export PYTHONPATH="$R:$D/kernel/validacao"
+    export PYTHONPATH="$R"
     export PYTHONDONTWRITEBYTECODE=1
     python3 "$R/demos/DPI/prepare_trace.py"
     bash "$H/host.sh" 12288
@@ -38,8 +37,8 @@ Run in an empty scratch directory with the variables exported::
     bash "$H/check-dpi.sh"
 
 The first two preparation commands build the tree and the native tools.
-prepare.py specializes the demo programs and translates SIMD slots via
-the shared v0.7 encoder in kernel/validacao/casos.py. Each .bench contains
+prepare.py specializes the demo programs. SIMD slots from the uBPF
+assembler are passed directly to the kernel. Each .bench contains
 a little-endian header (struct header in guest.c), both instruction
 streams, initial map images, a stream of input prefixes and expected
 results. PlanB uses the upstream C++ lookup. The other expected results
