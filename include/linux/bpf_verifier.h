@@ -627,6 +627,9 @@ struct bpf_iarray {
 
 struct bpf_insn_aux_data {
 	union {
+#ifdef CONFIG_BPF_SIMD
+		struct bpf_insn simd; /* public slot, then verified indexed limit */
+#endif
 		enum bpf_reg_type ptr_type;	/* pointer type for load/store insns */
 		struct bpf_map_ptr_state map_ptr_state;
 		s32 call_imm;			/* saved imm field of call insn */

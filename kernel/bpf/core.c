@@ -1850,10 +1850,9 @@ bool bpf_opcode_in_insntable(u8 code)
 		[BPF_JMP | BPF_JA | BPF_X] = true,
 		[BPF_JMP | BPF_JCOND] = true,
 #ifdef CONFIG_BPF_SIMD
-		[BPF_SIMD_ALU] = true,
-		[BPF_SIMD_SGT] = true,
-		[BPF_SIMD_IN] = true,
-		[BPF_SIMD_OUT] = true,
+#define SIMD_PUBLIC(op, format) [op] = true,
+		BPF_SIMD_OPS(SIMD_PUBLIC)
+#undef SIMD_PUBLIC
 #endif
 	};
 #undef BPF_INSN_3_TBL
@@ -1891,10 +1890,9 @@ static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn,
 		/* Now overwrite non-defaults ... */
 		BPF_INSN_MAP(BPF_INSN_2_LBL, BPF_INSN_3_LBL),
 #ifdef CONFIG_BPF_SIMD
-		[BPF_SIMD_ALU] = &&SIMD,
-		[BPF_SIMD_SGT] = &&SIMD,
-		[BPF_SIMD_IN] = &&SIMD,
-		[BPF_SIMD_OUT] = &&SIMD,
+#define SIMD_LABEL(op, format) [op] = &&SIMD,
+		BPF_SIMD_OPS(SIMD_LABEL)
+#undef SIMD_LABEL
 #endif
 		/* Non-UAPI available opcodes. */
 		[BPF_JMP | BPF_CALL_ARGS] = &&JMP_CALL_ARGS,

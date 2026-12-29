@@ -5,7 +5,7 @@
 static bool masked_mem(struct bpf_simd_state *state, const u64 *regs,
 		       const struct bpf_insn *insn)
 {
-	u8 op = bpf_simd_op(insn);
+	u8 op = insn->code;
 	bool wide = op == BPF_VLDM64 || op == BPF_VSTM64 ||
 		    op == BPF_VGATHER64 || op == BPF_VSCATTER64;
 	bool indexed = op == BPF_VGATHER32 || op == BPF_VGATHER64 ||
@@ -13,34 +13,33 @@ static bool masked_mem(struct bpf_simd_state *state, const u64 *regs,
 	bool load = op == BPF_VLDM32 || op == BPF_VLDM64 ||
 		    op == BPF_VGATHER32 || op == BPF_VGATHER64;
 	u32 active = mask_bits(read_vec(state->v[15]), wide);
-	u8 *vec = state->v[bpf_simd_a(insn)];
-	u32 count = (u32)insn->imm >> 16;
+	u8 *vec = state->v[load ? insn->dst_reg : insn->src_reg];
+	u32 count = insn->imm; /* verified element count for indexed accesses */
 	u8 *base;
 
 	if (!active)
 		return true;
-	base = (u8 *)(unsigned long)regs[insn->src_reg] + (s16)insn->imm;
+	base = (u8 *)(unsigned long)regs[load ? insn->src_reg : insn->dst_reg] + insn->off;
 	return transfer_lanes(vec, base, read_vec(state->v[14]), active,
 			      wide, indexed, load, count);
 }
 
 bool bpf_simd_exec(struct bpf_simd_state *state, u64 *regs, const struct bpf_insn *insn)
 {
-	u8 a = bpf_simd_a(insn), b = bpf_simd_b(insn);
-	u8 op = bpf_simd_op(insn);
+	u8 a = insn->dst_reg, b = insn->src_reg;
+	u8 op = insn->code;
 	union lanes x = read_vec(state->v[a]), y = read_vec(state->v[b]);
-	u64 *out = &regs[insn->dst_reg];
-	bool sign = insn->code == BPF_SIMD_SGT;
+	bool sign = insn->off == 1;
 	u64 k = (s64)insn->imm;
 	union lanes m;
 	int i;
 
 	switch (op) {
 	case BPF_VLD:
-		x = read_vec((u8 *)(unsigned long)regs[insn->src_reg] + insn->imm);
+		x = read_vec((u8 *)(unsigned long)regs[b] + insn->off);
 		break;
 	case BPF_VST:
-		write_vec((u8 *)(unsigned long)regs[insn->src_reg] + insn->imm, x);
+		write_vec((u8 *)(unsigned long)regs[a] + insn->off, y);
 		return true;
 	case BPF_VLDM32:
 	case BPF_VLDM64:
@@ -70,33 +69,33 @@ bool bpf_simd_exec(struct bpf_simd_state *state, u64 *regs, const struct bpf_ins
 		k = regs[insn->src_reg];
 		fallthrough;
 	case BPF_VINSERT32_IMM:
-		x.word[b] = k;
+		x.word[insn->off] = k;
 		break;
 	case BPF_VINSERT64_REG:
 		k = regs[insn->src_reg];
 		fallthrough;
 	case BPF_VINSERT64_IMM:
-		x.dword[b] = k;
+		x.dword[insn->off] = k;
 		break;
 	case BPF_VEXTRACT32:
-		*out = x.word[insn->imm];
+		regs[a] = y.word[insn->imm];
 		return true;
 	case BPF_VEXTRACT64:
-		*out = x.dword[insn->imm];
+		regs[a] = y.dword[insn->imm];
 		return true;
 	case BPF_VREDUCE_ADD32:
-		*out = 0;
+		regs[a] = 0;
 		for (i = 0; i < 8; i++)
-			*out = (u32)(*out + x.word[i]);
+			regs[a] = (u32)(regs[a] + y.word[i]);
 		return true;
 	case BPF_VREDUCE_ADD64:
-		*out = 0;
+		regs[a] = 0;
 		for (i = 0; i < 4; i++)
-			*out += x.dword[i];
+			regs[a] += y.dword[i];
 		return true;
 	case BPF_VMOVMSK32:
 	case BPF_VMOVMSK64:
-		*out = mask_bits(read_vec(state->v[15]), op == BPF_VMOVMSK64);
+		regs[a] = mask_bits(read_vec(state->v[15]), op == BPF_VMOVMSK64);
 		return true;
 	case BPF_VMOVM32:
 	case BPF_VMOVM64:

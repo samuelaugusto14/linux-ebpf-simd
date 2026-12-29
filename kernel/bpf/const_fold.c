@@ -142,7 +142,7 @@ static void const_reg_xfer(struct bpf_verifier_env *env, struct const_arg_info *
 		}
 		break;
 	case BPF_LD:
-		if (bpf_is_simd(insn) && insn->code == BPF_SIMD_OUT) {
+		if (bpf_is_simd(insn) && insn->imm == BPF_SIMD_OUT) {
 			*dst = unknown;
 			break;
 		}

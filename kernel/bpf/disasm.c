@@ -198,10 +198,11 @@ void print_bpf_insn(const struct bpf_insn_cbs *cbs,
 
 #ifdef CONFIG_BPF_SIMD
 	if (bpf_is_simd(insn)) {
-		verbose(cbs->private_data,
-			"(%02x) simd op=0x%02x a=%u b=%u dst=r%u src=r%u imm=%d",
-			insn->code, bpf_simd_op(insn), bpf_simd_a(insn),
-			bpf_simd_b(insn), insn->dst_reg, insn->src_reg, insn->imm);
+		verbose(cbs->private_data, "(%02x) simd", (u8)insn->off);
+		if (insn->imm == BPF_SIMD_IN)
+			verbose(cbs->private_data, " src=r%u", insn->src_reg);
+		if (insn->imm == BPF_SIMD_OUT)
+			verbose(cbs->private_data, " dst=r%u", insn->dst_reg);
 		return;
 	}
 #endif

@@ -585,7 +585,7 @@ static int backtrack_insn(struct bpf_verifier_env *env, int idx, int subseq_idx,
 		}
 	} else if (bpf_is_simd(insn)) {
 		/* Outputs are independent unknowns in the scalar domain. */
-		if (insn->code == BPF_SIMD_OUT)
+		if (insn->imm == BPF_SIMD_OUT)
 			bt_clear_reg(bt, dreg);
 	} else if (class == BPF_LD) {
 		/* It's ld_imm64 or ld_abs or ld_ind.

@@ -2319,8 +2319,8 @@ static void compute_insn_live_regs(struct bpf_verifier_env *env,
 	switch (class) {
 	case BPF_LD:
 		if (bpf_is_simd(insn)) {
-			def = insn->code == BPF_SIMD_OUT ? dst : 0;
-			use = insn->code == BPF_SIMD_IN ? src : 0;
+			def = insn->imm == BPF_SIMD_OUT ? dst : 0;
+			use = insn->imm == BPF_SIMD_IN ? src : 0;
 			break;
 		}
 		switch (mode) {
