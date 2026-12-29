@@ -1028,6 +1028,13 @@ static void *prog_fd_array_get_ptr(struct bpf_map *map,
 	if (IS_ERR(prog))
 		return prog;
 
+	/* Tail entry would skip the SIMD interpreter's FPU and bank setup. */
+#ifdef CONFIG_BPF_SIMD
+	if (prog->uses_simd) {
+		bpf_prog_put(prog);
+		return ERR_PTR(-EINVAL);
+	}
+#endif
 	if (prog->type == BPF_PROG_TYPE_EXT ||
 	    !bpf_prog_map_compatible(map, prog)) {
 		bpf_prog_put(prog);

@@ -8,3 +8,6 @@ ifeq ($(CONFIG_X86_32),y)
 else
         obj-$(CONFIG_BPF_JIT) += bpf_jit_comp.o bpf_timed_may_goto.o
 endif
+
+obj-$(CONFIG_BPF_SIMD) += bpf_simd.o
+CFLAGS_bpf_simd.o += $(CC_FLAGS_FPU) -mavx2

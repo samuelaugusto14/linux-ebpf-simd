@@ -2,6 +2,7 @@
 /* Copyright (c) 2025 Meta Platforms, Inc. and affiliates. */
 
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 #include <linux/btf.h>
 #include <linux/hashtable.h>
 #include <linux/jhash.h>
@@ -2317,6 +2318,11 @@ static void compute_insn_live_regs(struct bpf_verifier_env *env,
 
 	switch (class) {
 	case BPF_LD:
+		if (bpf_is_simd(insn)) {
+			def = insn->code == BPF_SIMD_OUT ? dst : 0;
+			use = insn->code == BPF_SIMD_IN ? src : 0;
+			break;
+		}
 		switch (mode) {
 		case BPF_IMM:
 			if (BPF_SIZE(insn->code) == BPF_DW) {

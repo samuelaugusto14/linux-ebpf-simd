@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Meta Platforms, Inc. and affiliates. */
 #include <linux/bpf.h>
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 #include <linux/filter.h>
 #include <linux/bitmap.h>
 
@@ -582,6 +583,10 @@ static int backtrack_insn(struct bpf_verifier_env *env, int idx, int subseq_idx,
 			  * there is nothing new to be marked.
 			  */
 		}
+	} else if (bpf_is_simd(insn)) {
+		/* Outputs are independent unknowns in the scalar domain. */
+		if (insn->code == BPF_SIMD_OUT)
+			bt_clear_reg(bt, dreg);
 	} else if (class == BPF_LD) {
 		/* It's ld_imm64 or ld_abs or ld_ind.
 		 * For ld_imm64 no further tracking of precision

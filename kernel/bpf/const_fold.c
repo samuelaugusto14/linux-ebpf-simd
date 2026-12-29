@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Meta Platforms, Inc. and affiliates. */
 
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 
 /*
  * Forward dataflow analysis to determine constant register values at every
@@ -141,6 +142,10 @@ static void const_reg_xfer(struct bpf_verifier_env *env, struct const_arg_info *
 		}
 		break;
 	case BPF_LD:
+		if (bpf_is_simd(insn) && insn->code == BPF_SIMD_OUT) {
+			*dst = unknown;
+			break;
+		}
 		if (mode == BPF_ABS || mode == BPF_IND)
 			goto process_call;
 		if (mode != BPF_IMM || BPF_SIZE(insn->code) != BPF_DW)

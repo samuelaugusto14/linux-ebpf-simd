@@ -55,6 +55,15 @@ config BPF_JIT
 	  /proc/sys/net/core/bpf_jit_harden   (optional)
 	  /proc/sys/net/core/bpf_jit_kallsyms (optional)
 
+config BPF_SIMD
+	bool "Experimental AVX2 instructions for interpreted XDP"
+	depends on X86_64 && NET && BPF_SYSCALL && !BPF_JIT
+	help
+	  Enable the experimental SIMD encoding for privileged XDP programs.
+	  Requires AVX2 at load time. Only plain array map values can be
+	  accessed by vector instructions. Intended for isolated research
+	  kernels. If unsure, say N.
+
 config BPF_JIT_ALWAYS_ON
 	bool "Permanently enable BPF JIT and remove BPF interpreter"
 	depends on BPF_SYSCALL && HAVE_EBPF_JIT && BPF_JIT

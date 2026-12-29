@@ -11,6 +11,10 @@
 #include <linux/bpf.h>
 #include <linux/btf.h>
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
+#ifdef CONFIG_BPF_SIMD
+#include <asm/fpu/api.h>
+#endif
 #include <linux/filter.h>
 #include <net/netlink.h>
 #include <linux/file.h>
@@ -18545,6 +18549,219 @@ static int check_indirect_jump(struct bpf_verifier_env *env, struct bpf_insn *in
 	return INSN_IDX_UPDATED;
 }
 
+#ifdef CONFIG_BPF_SIMD
+/* Check reserved fields even on paths pruned by constant folding. */
+static bool simd_fields_valid(const struct bpf_insn *insn)
+{
+	u8 op = bpf_simd_op(insn), b = bpf_simd_b(insn);
+	u8 code = insn->code;
+	u32 imm = insn->imm;
+
+	if ((code != BPF_SIMD_IN && insn->src_reg) ||
+	    (code != BPF_SIMD_OUT && insn->dst_reg) ||
+	    insn->dst_reg == BPF_REG_FP)
+		return false;
+
+	switch (op) {
+	case BPF_VCMP_GT32_REG:
+	case BPF_VCMP_GT64_REG:
+		return (code == BPF_SIMD_ALU || code == BPF_SIMD_SGT) && !imm;
+	case BPF_VCMP_GT32_IMM:
+	case BPF_VCMP_GT64_IMM:
+		return (code == BPF_SIMD_ALU || code == BPF_SIMD_SGT) && !b;
+	case BPF_VADD32_REG:
+	case BPF_VADD64_REG:
+	case BPF_VSUB32_REG:
+	case BPF_VSUB64_REG:
+	case BPF_VMUL32_REG:
+	case BPF_VMUL64_REG:
+	case BPF_VLSH32_REG:
+	case BPF_VLSH64_REG:
+	case BPF_VRSH32_REG:
+	case BPF_VRSH64_REG:
+	case BPF_VARSH32_REG:
+	case BPF_VARSH64_REG:
+	case BPF_VAND:
+	case BPF_VOR:
+	case BPF_VXOR:
+	case BPF_VMOV:
+	case BPF_VMOVM32:
+	case BPF_VMOVM64:
+	case BPF_VCMP_EQ32_REG:
+	case BPF_VCMP_EQ64_REG:
+		return code == BPF_SIMD_ALU && !imm;
+	case BPF_VNOT:
+	case BPF_VTOBE32:
+	case BPF_VTOBE64:
+	case BPF_VTOLE32:
+	case BPF_VTOLE64:
+		return code == BPF_SIMD_ALU && !b && !imm;
+	case BPF_VADD32_IMM:
+	case BPF_VADD64_IMM:
+	case BPF_VSUB32_IMM:
+	case BPF_VSUB64_IMM:
+	case BPF_VMUL32_IMM:
+	case BPF_VMUL64_IMM:
+	case BPF_VLSH32_IMM:
+	case BPF_VLSH64_IMM:
+	case BPF_VRSH32_IMM:
+	case BPF_VRSH64_IMM:
+	case BPF_VARSH32_IMM:
+	case BPF_VARSH64_IMM:
+	case BPF_VAND32_IMM:
+	case BPF_VAND64_IMM:
+	case BPF_VOR32_IMM:
+	case BPF_VOR64_IMM:
+	case BPF_VXOR32_IMM:
+	case BPF_VXOR64_IMM:
+	case BPF_VMOV32_IMM:
+	case BPF_VMOV64_IMM:
+	case BPF_VCMP_EQ32_IMM:
+	case BPF_VCMP_EQ64_IMM:
+		return code == BPF_SIMD_ALU && !b;
+	case BPF_VINSERT32_IMM:
+	case BPF_VINSERT64_IMM:
+		return code == BPF_SIMD_ALU && b < (op == BPF_VINSERT32_IMM ? 8 : 4);
+	case BPF_VINSERT32_REG:
+	case BPF_VINSERT64_REG:
+		return code == BPF_SIMD_IN && !imm && b < (op == BPF_VINSERT32_REG ? 8 : 4);
+	case BPF_VMOV32_REG:
+	case BPF_VMOV64_REG:
+		return code == BPF_SIMD_IN && !b && !imm;
+	case BPF_VEXTRACT32:
+	case BPF_VEXTRACT64:
+		return code == BPF_SIMD_OUT && !b && imm < (op == BPF_VEXTRACT32 ? 8 : 4);
+	case BPF_VREDUCE_ADD32:
+	case BPF_VREDUCE_ADD64:
+		return code == BPF_SIMD_OUT && !b && !imm;
+	case BPF_VMOVMSK32:
+	case BPF_VMOVMSK64:
+		return code == BPF_SIMD_OUT && !b && !imm && !bpf_simd_a(insn);
+	case BPF_VLD:
+	case BPF_VST:
+	case BPF_VLDM32:
+	case BPF_VLDM64:
+	case BPF_VSTM32:
+	case BPF_VSTM64:
+		return code == BPF_SIMD_IN && !b && insn->imm == (s16)imm;
+	case BPF_VGATHER32:
+	case BPF_VGATHER64:
+	case BPF_VSCATTER32:
+	case BPF_VSCATTER64:
+		return code == BPF_SIMD_IN && !b && (imm >> 16);
+	default:
+		return false;
+	}
+}
+
+static int check_simd_profile(struct bpf_verifier_env *env)
+{
+	struct bpf_prog *prog = env->prog;
+	int i;
+
+	if (!prog->uses_simd)
+		return 0;
+	if (!env->bpf_capable || prog->type != BPF_PROG_TYPE_XDP ||
+	    bpf_prog_is_offloaded(prog->aux) || prog->sleepable ||
+	    env->subprog_cnt != 1) {
+		verbose(env, "SIMD requires privileged, single-function software XDP\n");
+		return -EOPNOTSUPP;
+	}
+	if (!boot_cpu_has(X86_FEATURE_AVX2) || !boot_cpu_has(X86_FEATURE_OSXSAVE) ||
+	    !cpu_has_xfeatures(XFEATURE_MASK_SSE | XFEATURE_MASK_YMM, NULL)) {
+		verbose(env, "SIMD requires AVX2 and enabled YMM state\n");
+		return -EOPNOTSUPP;
+	}
+	for (i = 0; i < env->used_map_cnt; i++) {
+		struct bpf_map *map = env->used_maps[i];
+
+		if (map->map_type != BPF_MAP_TYPE_ARRAY || !IS_ERR_OR_NULL(map->record)) {
+			verbose(env, "SIMD supports only plain array maps\n");
+			return -EOPNOTSUPP;
+		}
+	}
+	for (i = 0; i < prog->len; i++) {
+		const struct bpf_insn *insn = &prog->insnsi[i];
+
+		if (insn->code == (BPF_JMP | BPF_CALL) &&
+		    (insn->src_reg || insn->imm != BPF_FUNC_map_lookup_elem)) {
+			verbose(env, "SIMD allows only map_lookup_elem\n");
+			return -EOPNOTSUPP;
+		}
+	}
+	return 0;
+}
+
+/*
+ * The bank starts zeroed, holds only numbers and never supplies a base
+ * pointer. Scalar outputs are fresh unknowns even when an input was known.
+ */
+static int check_simd_insn(struct bpf_verifier_env *env, const struct bpf_insn *insn)
+{
+	enum bpf_access_type access = BPF_READ;
+	struct bpf_reg_state *regs = cur_regs(env);
+	struct bpf_reg_state *reg;
+	u8 op = bpf_simd_op(insn);
+	int size = 32, off = (s16)insn->imm;
+	u32 count = (u32)insn->imm >> 16;
+	int err;
+
+	if (insn->code == BPF_SIMD_OUT) {
+		err = check_reg_arg(env, insn->dst_reg, DST_OP);
+		if (err)
+			return err;
+		reg = &regs[insn->dst_reg];
+		if (op == BPF_VEXTRACT32 || op == BPF_VREDUCE_ADD32)
+			coerce_reg_to_size(reg, 4);
+		if (op == BPF_VMOVMSK32 || op == BPF_VMOVMSK64) {
+			reg->var_off = tnum_range(0, op == BPF_VMOVMSK32 ? 255 : 15);
+			reg_bounds_sync(reg);
+		}
+		return 0;
+	}
+	if (insn->code != BPF_SIMD_IN)
+		return 0;
+
+	err = check_reg_arg(env, insn->src_reg, SRC_OP);
+	if (err)
+		return err;
+	reg = &regs[insn->src_reg];
+	switch (op) {
+	case BPF_VMOV32_REG:
+	case BPF_VMOV64_REG:
+	case BPF_VINSERT32_REG:
+	case BPF_VINSERT64_REG:
+		if (reg->type == SCALAR_VALUE)
+			return 0;
+		verbose(env, "SIMD input must be a scalar\n");
+		return -EACCES;
+	case BPF_VSCATTER32:
+	case BPF_VSCATTER64:
+	case BPF_VSTM32:
+	case BPF_VSTM64:
+	case BPF_VST:
+		access = BPF_WRITE;
+		break;
+	}
+
+	if (reg->type != PTR_TO_MAP_VALUE || !tnum_is_const(reg->var_off)) {
+		verbose(env, "SIMD requires a non-null map value with fixed offset\n");
+		return -EACCES;
+	}
+	if (op == BPF_VGATHER32 || op == BPF_VSCATTER32)
+		size = count * 4;
+	if (op == BPF_VGATHER64 || op == BPF_VSCATTER64)
+		size = count * 8;
+
+	/* Prove the whole window even if the runtime mask is empty. */
+	err = check_map_access_type(env, reg, off, size, access);
+	if (err)
+		return err;
+	return check_map_access(env, reg, argno_from_reg(insn->src_reg),
+				off, size, false, ACCESS_DIRECT);
+}
+#endif
+
 static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 {
 	int err;
@@ -18637,6 +18854,10 @@ static int do_check_insn(struct bpf_verifier_env *env, bool *do_print_state)
 	case BPF_LD: {
 		u8 mode = BPF_MODE(insn->code);
 
+#ifdef CONFIG_BPF_SIMD
+		if (bpf_is_simd(insn))
+			return check_simd_insn(env, insn);
+#endif
 		if (mode == BPF_ABS || mode == BPF_IND)
 			return check_ld_abs(env, insn);
 
@@ -19615,6 +19836,16 @@ next_insn:
 			return -EINVAL;
 		}
 
+#ifdef CONFIG_BPF_SIMD
+		if (bpf_is_simd(insn)) {
+			if (!simd_fields_valid(insn)) {
+				verbose(env, "invalid SIMD instruction at %d\n", i);
+				return -EINVAL;
+			}
+			env->prog->uses_simd = 1;
+			continue;
+		}
+#endif
 		err = check_insn_fields(env, insn);
 		if (err)
 			return err;
@@ -21627,6 +21858,12 @@ int bpf_check(struct bpf_prog **prog, union bpf_attr *attr, bpfptr_t uattr,
 	ret = check_and_resolve_insns(env);
 	if (ret < 0)
 		goto skip_full_check;
+
+#ifdef CONFIG_BPF_SIMD
+	ret = check_simd_profile(env);
+	if (ret < 0)
+		goto skip_full_check;
+#endif
 
 	/* Build kfunc prototypes after resolving program resources. */
 	ret = add_kfuncs(env);

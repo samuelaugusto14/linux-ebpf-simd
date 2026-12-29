@@ -6,6 +6,9 @@
 #include <linux/bpf.h>
 
 #include "disasm.h"
+#ifdef CONFIG_BPF_SIMD
+#include <linux/bpf_simd.h>
+#endif
 
 /* Only defined by the non-UAPI linux/filter.h, which this file cannot use. */
 #define BPF_PROBE_ATOMIC 0xe0
@@ -193,6 +196,15 @@ void print_bpf_insn(const struct bpf_insn_cbs *cbs,
 	const bpf_insn_print_t verbose = cbs->cb_print;
 	u8 class = BPF_CLASS(insn->code);
 
+#ifdef CONFIG_BPF_SIMD
+	if (bpf_is_simd(insn)) {
+		verbose(cbs->private_data,
+			"(%02x) simd op=0x%02x a=%u b=%u dst=r%u src=r%u imm=%d",
+			insn->code, bpf_simd_op(insn), bpf_simd_a(insn),
+			bpf_simd_b(insn), insn->dst_reg, insn->src_reg, insn->imm);
+		return;
+	}
+#endif
 	if (class == BPF_ALU || class == BPF_ALU64) {
 		if (BPF_OP(insn->code) == BPF_END) {
 			if (class == BPF_ALU64)

@@ -37,6 +37,10 @@
 #include <linux/extable.h>
 #include <linux/log2.h>
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
+#ifdef CONFIG_BPF_SIMD
+#include <asm/fpu/api.h>
+#endif
 #include <linux/nodemask.h>
 #include <linux/nospec.h>
 #include <linux/bpf_mem_alloc.h>
@@ -1845,6 +1849,12 @@ bool bpf_opcode_in_insntable(u8 code)
 		[BPF_LD | BPF_IND | BPF_W] = true,
 		[BPF_JMP | BPF_JA | BPF_X] = true,
 		[BPF_JMP | BPF_JCOND] = true,
+#ifdef CONFIG_BPF_SIMD
+		[BPF_SIMD_ALU] = true,
+		[BPF_SIMD_SGT] = true,
+		[BPF_SIMD_IN] = true,
+		[BPF_SIMD_OUT] = true,
+#endif
 	};
 #undef BPF_INSN_3_TBL
 #undef BPF_INSN_2_TBL
@@ -1865,12 +1875,14 @@ static u64 (*interpreters_args[])(u64 r1, u64 r2, u64 r3, u64 r4, u64 r5,
  *	___bpf_prog_run - run eBPF program on a given context
  *	@regs: is the array of MAX_BPF_EXT_REG eBPF pseudo-registers
  *	@insn: is the array of eBPF instructions
+ *	@simd: private vector bank, or NULL for scalar programs
  *
  * Decode and execute eBPF instructions.
  *
  * Return: whatever value is in %BPF_R0 at program exit
  */
-static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn)
+static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn,
+			   struct bpf_simd_state *simd)
 {
 #define BPF_INSN_2_LBL(x, y)    [BPF_##x | BPF_##y] = &&x##_##y
 #define BPF_INSN_3_LBL(x, y, z) [BPF_##x | BPF_##y | BPF_##z] = &&x##_##y##_##z
@@ -1878,6 +1890,12 @@ static u64 ___bpf_prog_run(u64 *regs, const struct bpf_insn *insn)
 		[0 ... 255] = &&default_label,
 		/* Now overwrite non-defaults ... */
 		BPF_INSN_MAP(BPF_INSN_2_LBL, BPF_INSN_3_LBL),
+#ifdef CONFIG_BPF_SIMD
+		[BPF_SIMD_ALU] = &&SIMD,
+		[BPF_SIMD_SGT] = &&SIMD,
+		[BPF_SIMD_IN] = &&SIMD,
+		[BPF_SIMD_OUT] = &&SIMD,
+#endif
 		/* Non-UAPI available opcodes. */
 		[BPF_JMP | BPF_CALL_ARGS] = &&JMP_CALL_ARGS,
 		[BPF_JMP | BPF_TAIL_CALL] = &&JMP_TAIL_CALL,
@@ -2156,6 +2174,13 @@ select_insn:
 		}
 		CONT;
 
+#ifdef CONFIG_BPF_SIMD
+SIMD:
+		if (unlikely(!simd || !bpf_simd_exec(simd, regs, insn)))
+			return XDP_ABORTED;
+		CONT;
+#endif
+
 	/* CALL */
 	JMP_CALL:
 		/* Function call scratches BPF_R1-BPF_R5 registers,
@@ -2417,6 +2442,35 @@ out:
 		return 0;
 }
 
+#ifdef CONFIG_BPF_SIMD
+/* Keep the vector bank private and out of ordinary interpreter frames. */
+static noinline u32 bpf_simd_run(const void *ctx, const struct bpf_insn *insn,
+				 struct bpf_simd_state *simd)
+{
+	u64 stack[MAX_BPF_STACK / sizeof(u64)];
+	u64 regs[MAX_BPF_EXT_REG] = {};
+
+	kmsan_unpoison_memory(stack, sizeof(stack));
+	FP = (u64)(unsigned long)&stack[ARRAY_SIZE(stack)];
+	ARG1 = (u64)(unsigned long)ctx;
+	return ___bpf_prog_run(regs, insn, simd);
+}
+
+/* Only selected for verified XDP programs. All EXIT paths return here. */
+static unsigned int bpf_simd_interpreter(const void *ctx, const struct bpf_insn *insn)
+{
+	struct bpf_simd_state simd = {};
+	u32 act;
+
+	if (unlikely(in_nmi() || !irq_fpu_usable()))
+		return XDP_ABORTED;
+	kernel_fpu_begin();
+	act = bpf_simd_run(ctx, insn, &simd);
+	kernel_fpu_end();
+	return act;
+}
+#endif
+
 #define PROG_NAME(stack_size) __bpf_prog_run##stack_size
 #define DEFINE_BPF_PROG_RUN(stack_size) \
 static unsigned int PROG_NAME(stack_size)(const void *ctx, const struct bpf_insn *insn) \
@@ -2427,7 +2481,7 @@ static unsigned int PROG_NAME(stack_size)(const void *ctx, const struct bpf_insn
 	kmsan_unpoison_memory(stack, sizeof(stack)); \
 	FP = (u64) (unsigned long) &stack[ARRAY_SIZE(stack)]; \
 	ARG1 = (u64) (unsigned long) ctx; \
-	return ___bpf_prog_run(regs, insn); \
+	return ___bpf_prog_run(regs, insn, NULL); \
 }
 
 #define PROG_NAME_ARGS(stack_size) __bpf_prog_run_args##stack_size
@@ -2445,7 +2499,7 @@ static u64 PROG_NAME_ARGS(stack_size)(u64 r1, u64 r2, u64 r3, u64 r4, u64 r5, \
 	BPF_R3 = r3; \
 	BPF_R4 = r4; \
 	BPF_R5 = r5; \
-	return ___bpf_prog_run(regs, insn); \
+	return ___bpf_prog_run(regs, insn, NULL); \
 }
 
 #define EVAL1(FN, X) FN(X)
@@ -2648,6 +2702,10 @@ static bool bpf_prog_select_interpreter(struct bpf_prog *fp)
 	 */
 	if (idx < ARRAY_SIZE(interpreters)) {
 		fp->bpf_func = interpreters[idx];
+#ifdef CONFIG_BPF_SIMD
+		if (fp->uses_simd)
+			fp->bpf_func = bpf_simd_interpreter;
+#endif
 		select_interpreter = true;
 	} else {
 		fp->bpf_func = __bpf_prog_ret0_warn;

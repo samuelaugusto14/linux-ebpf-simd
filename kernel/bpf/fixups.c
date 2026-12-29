@@ -3,6 +3,7 @@
 #include <linux/bpf.h>
 #include <linux/btf.h>
 #include <linux/bpf_verifier.h>
+#include <linux/bpf_simd.h>
 #include <linux/filter.h>
 #include <linux/vmalloc.h>
 #include <linux/bsearch.h>
@@ -49,6 +50,9 @@ static bool is_addr_space_cast32(struct bpf_prog *prog, const struct bpf_insn *i
 /* Return the regno defined by the insn, or -1. */
 static int insn_def_regno(const struct bpf_insn *insn)
 {
+	if (bpf_is_simd(insn) && insn->code != BPF_SIMD_OUT)
+		return -1;
+
 	switch (BPF_CLASS(insn->code)) {
 	case BPF_JMP:
 	case BPF_JMP32:
